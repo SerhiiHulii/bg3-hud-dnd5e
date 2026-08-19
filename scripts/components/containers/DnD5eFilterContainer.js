@@ -3,6 +3,11 @@ import { normalizeApothecarySlots } from '../../compatibility/scgd-apothecary.js
 
 const MODULE_ID = 'bg3-hud-dnd5e';
 
+/** Midi-QoL action economy status effect IDs (see midi-qol getStaticID) */
+const BONUS_ACTION_EFFECT_ID = 'dnd5ebonusaction';
+const REACTION_EFFECT_ID = 'dnd5ereaction000';
+const ACTION_ECONOMY_EFFECT_IDS = [BONUS_ACTION_EFFECT_ID, REACTION_EFFECT_ID];
+
 /**
  * D&D 5e Filter Container
  * Provides action type and spell slot filters for D&D 5e
@@ -70,7 +75,7 @@ export class DnD5eFilterContainer extends FilterContainer {
             label: game.i18n.localize(`${MODULE_ID}.Filters.Action`),
             symbol: 'fa-circle',
             classes: ['action-type-button'],
-            color: getComputedStyle(document.documentElement).getPropertyValue('--dnd5e-filter-action')?.trim() || '#ff6b6b',
+            color: getComputedStyle(document.documentElement).getPropertyValue('--dnd5e-filter-action')?.trim() || '#2ecc71',
             data: { actionType: 'action' }
         });
 
@@ -79,7 +84,7 @@ export class DnD5eFilterContainer extends FilterContainer {
             label: game.i18n.localize(`${MODULE_ID}.Filters.BonusAction`),
             symbol: 'fa-triangle',
             classes: ['action-type-button'],
-            color: getComputedStyle(document.documentElement).getPropertyValue('--dnd5e-filter-bonus')?.trim() || '#4ecdc4',
+            color: getComputedStyle(document.documentElement).getPropertyValue('--dnd5e-filter-bonus')?.trim() || '#e37d22',
             data: { actionType: 'bonus' }
         });
 
@@ -88,7 +93,7 @@ export class DnD5eFilterContainer extends FilterContainer {
             label: game.i18n.localize(`${MODULE_ID}.Filters.Reaction`),
             symbol: 'fa-sparkle',
             classes: ['action-type-button'],
-            color: getComputedStyle(document.documentElement).getPropertyValue('--dnd5e-filter-reaction')?.trim() || '#95e1d3',
+            color: getComputedStyle(document.documentElement).getPropertyValue('--dnd5e-filter-reaction')?.trim() || '#fe85f6',
             data: { actionType: 'reaction' }
         });
 
@@ -109,7 +114,7 @@ export class DnD5eFilterContainer extends FilterContainer {
             label: game.i18n.localize(`${MODULE_ID}.Filters.Feature`),
             symbol: 'fa-star',
             classes: ['action-type-button'],
-            color: getComputedStyle(document.documentElement).getPropertyValue('--dnd5e-filter-feature')?.trim() || '#f38181',
+            color: getComputedStyle(document.documentElement).getPropertyValue('--dnd5e-filter-feature')?.trim() || '#d15300',
             data: { itemType: 'feat' }
         });
 
@@ -121,14 +126,14 @@ export class DnD5eFilterContainer extends FilterContainer {
                 label: game.i18n.localize(`${MODULE_ID}.Filters.Cantrip`),
                 centerLabel: 'C',
                 classes: ['spell-level-button', 'spell-cantrip-box'],
-                color: getComputedStyle(document.documentElement).getPropertyValue('--dnd5e-filter-cantrip')?.trim() || '#9b59b6',
+                color: getComputedStyle(document.documentElement).getPropertyValue('--dnd5e-filter-cantrip')?.trim() || '#3497d9',
                 data: { level: 0, value: 1, max: 1 }
             });
         }
 
         // Build spell slot children for the group
         const spellSlotChildren = [];
-        const spellColor = getComputedStyle(document.documentElement).getPropertyValue('--dnd5e-filter-spell')?.trim() || '#8e44ad';
+        const spellColor = getComputedStyle(document.documentElement).getPropertyValue('--dnd5e-filter-spell')?.trim() || '#3497d9';
 
         // Spell levels 1-9
         for (let level = 1; level <= 9; level++) {
@@ -152,7 +157,7 @@ export class DnD5eFilterContainer extends FilterContainer {
         // Pact Magic
         const pactMagic = this.actor.system.spells?.pact;
         if (pactMagic?.max > 0) {
-            const pactColor = getComputedStyle(document.documentElement).getPropertyValue('--dnd5e-filter-pact')?.trim() || '#9c27b0';
+            const pactColor = getComputedStyle(document.documentElement).getPropertyValue('--dnd5e-filter-pact')?.trim() || '#7d3d97';
             spellSlotChildren.push({
                 id: 'spell-pact',
                 label: game.i18n.localize(`${MODULE_ID}.Filters.PactMagic`),
@@ -250,6 +255,63 @@ export class DnD5eFilterContainer extends FilterContainer {
         }
 
         return false;
+    }
+
+    /**
+     * Sync bonus/reaction filter "used" state from Midi-QoL action economy effects
+     * @param {ActiveEffect} [effect] - Optional effect that triggered the sync
+     */
+    syncUsedActionFilters(effect) {
+        if (!game.modules.get('midi-qol')?.active) return;
+        if (!game.settings.get(MODULE_ID, 'syncBonusReactionFilters')) return;
+        if (!this.actor) return;
+
+        if (effect && !ACTION_ECONOMY_EFFECT_IDS.includes(effect.id)) return;
+
+        const activeEffects = this.actor.effects?.contents ?? [];
+        const bonusFilter = this.getAllFilterButtons().find(f => f.data.id === 'bonus');
+        const reactionFilter = this.getAllFilterButtons().find(f => f.data.id === 'reaction');
+
+        this._syncFilterUsedState(
+            bonusFilter,
+            activeEffects.some(e => e.id === BONUS_ACTION_EFFECT_ID)
+        );
+        this._syncFilterUsedState(
+            reactionFilter,
+            activeEffects.some(e => e.id === REACTION_EFFECT_ID)
+        );
+    }
+
+    /**
+     * Align a filter's used state with the desired value
+     * @param {import('/modules/bg3-hud-core/scripts/components/buttons/FilterButton.js').FilterButton|null} filterButton
+     * @param {boolean} isUsed
+     * @private
+     */
+    _syncFilterUsedState(filterButton, isUsed) {
+        if (!filterButton) return;
+
+        const currentlyUsed = this._used.includes(filterButton);
+        if (isUsed !== currentlyUsed) {
+            this.used = filterButton;
+        }
+    }
+
+    /**
+     * @override
+     */
+    async render() {
+        const element = await super.render();
+        this.syncUsedActionFilters();
+        return element;
+    }
+
+    /**
+     * @override
+     */
+    async update() {
+        await super.update();
+        this.syncUsedActionFilters();
     }
 }
 

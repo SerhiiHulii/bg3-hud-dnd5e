@@ -1,36 +1,29 @@
 import { createSettingsSubmenu } from '/modules/bg3-hud-core/scripts/api/SettingsSubmenu.js';
+import { getCPRConfig } from '../constants/cprBlockedHotbarActions.js';
 
 const MODULE_ID = 'bg3-hud-dnd5e';
 
-/**
- * Get CPR configuration based on D&D 5e rules version
- * @returns {{packName: string, packId: string, isModern: boolean, settingsKey: string}}
- */
-function getCPRConfig() {
-  // Check D&D 5e rules version setting
-  // "modern" = 2024 rules, "legacy" = 2014 rules
-  const rulesVersion = game.settings.get('dnd5e', 'rulesVersion');
-  const isModern = rulesVersion === 'modern';
+/** Default grid assignment for NPC token auto-populate */
+export const DEFAULT_AUTO_POPULATE_CONFIGURATION = {
+  grid0: ['weapon', 'feat'],
+  grid1: ['spell'],
+  grid2: ['consumable:potion', 'consumable:scroll'],
+  options: {}
+};
 
-  if (isModern) {
-    return {
-      packName: 'CPRActions2024',
-      packId: 'chris-premades.CPRActions2024',
-      // 2024 default actions: Dash, Disengage, Dodge, Help, Hide, Ready
-      defaultActions: ['Dash', 'Disengage', 'Dodge', 'Help', 'Hide', 'Ready'],
-      isModern: true,
-      settingsKey: 'selectedCPRActionsModern'
-    };
-  } else {
-    return {
-      packName: 'CPRActions',
-      packId: 'chris-premades.CPRActions',
-      // 2014 default actions: Dash, Disengage, Dodge, Grapple, Help, Hide
-      defaultActions: ['Dash', 'Disengage', 'Dodge', 'Grapple', 'Help', 'Hide'],
-      isModern: false,
-      settingsKey: 'selectedCPRActionsLegacy'
-    };
+/**
+ * Decouple legacy drag-block setting from auto-populate allow (v1 migration conflated them).
+ */
+function migrateLegacyBlockCPRActionsSetting() {
+  if (game.settings.get(MODULE_ID, '_cprAutoPopulateV2Decoupled')) return;
+
+  // V1 incorrectly set allowCPRActionsInAutoPopulate = !blockCPRActionsOnHotbar — reset to default
+  if (game.settings.get(MODULE_ID, '_cprAutoPopulateSettingMigrated')) {
+    game.settings.set(MODULE_ID, 'allowCPRActionsInAutoPopulate', false);
   }
+
+  game.settings.set(MODULE_ID, '_cprAutoPopulateSettingMigrated', true);
+  game.settings.set(MODULE_ID, '_cprAutoPopulateV2Decoupled', true);
 }
 
 const openAutoPopulateConfiguration = async () => {
@@ -310,17 +303,30 @@ export function registerSettings() {
     default: []
   });
 
-  // Block CPR Generic Actions from being added to the hotbar
-  // Items from chris-premades.CPRActions compendium will be blocked
-  // Derived items (e.g., "Grapple: Escape" created after using "Grapple") are still allowed
-  game.settings.register(MODULE_ID, 'blockCPRActionsOnHotbar', {
-    name: `${MODULE_ID}.Settings.BlockCPRActionsOnHotbar`,
-    hint: `${MODULE_ID}.Settings.BlockCPRActionsOnHotbarHint`,
+  game.settings.register(MODULE_ID, 'allowCPRActionsInAutoPopulate', {
+    name: `${MODULE_ID}.Settings.AllowCPRActionsInAutoPopulate`,
+    hint: `${MODULE_ID}.Settings.AllowCPRActionsInAutoPopulateHint`,
     scope: 'world',
     config: false,
     type: Boolean,
-    default: true
+    default: false
   });
+
+  game.settings.register(MODULE_ID, '_cprAutoPopulateSettingMigrated', {
+    scope: 'world',
+    config: false,
+    type: Boolean,
+    default: false
+  });
+
+  game.settings.register(MODULE_ID, '_cprAutoPopulateV2Decoupled', {
+    scope: 'world',
+    config: false,
+    type: Boolean,
+    default: false
+  });
+
+  migrateLegacyBlockCPRActionsSetting();
 
   // Midi-QoL advantage/disadvantage buttons setting
   game.settings.register(MODULE_ID, 'addAdvBtnsMidiQoL', {
@@ -329,7 +335,19 @@ export function registerSettings() {
     scope: 'world',
     config: false,
     type: Boolean,
-    default: true
+    default: false,
+    onChange: () => ui.BG3HUD_APP?.components?.situationalBonuses?.render?.()
+  });
+
+  // Midi-QoL bonus/reaction filter sync
+  game.settings.register(MODULE_ID, 'syncBonusReactionFilters', {
+    name: `${MODULE_ID}.Settings.SyncBonusReactionFilters`,
+    hint: `${MODULE_ID}.Settings.SyncBonusReactionFiltersHint`,
+    scope: 'world',
+    config: false,
+    type: Boolean,
+    default: true,
+    onChange: () => ui.BG3HUD_APP?.components?.filters?.syncUsedActionFilters?.()
   });
 
   // Auto-populate on token creation setting
@@ -339,7 +357,7 @@ export function registerSettings() {
     scope: 'world',
     config: false,
     type: Boolean,
-    default: false
+    default: true
   });
 
   // Auto-populate player characters override setting
@@ -380,12 +398,7 @@ export function registerSettings() {
     scope: 'world',
     config: false,
     type: Object,
-    default: {
-      grid0: [],
-      grid1: [],
-      grid2: [],
-      options: {}
-    }
+    default: foundry.utils.deepClone(DEFAULT_AUTO_POPULATE_CONFIGURATION)
   });
 
   // Now create submenu classes that reference the registered settings
@@ -415,14 +428,15 @@ export function registerSettings() {
     restricted: true,
   });
 
-  // Display submenu
+  // Display submenu — player-visible: holds per-client display preferences.
+  // (Any GM-only settings mixed in are hidden/skipped for non-GMs by the submenu factory.)
   game.settings.registerMenu(MODULE_ID, 'displaySettingsMenu', {
     name: `${MODULE_ID}.Settings.Display.MenuName`,
     label: `${MODULE_ID}.Settings.Display.MenuLabel`,
     hint: `${MODULE_ID}.Settings.Display.MenuHint`,
     icon: 'fas fa-list',
     type: DisplaySettingsMenu,
-    restricted: true
+    restricted: false
   });
 
   // Auto-populate submenu
@@ -446,7 +460,7 @@ export function registerSettings() {
     if (hasCPR) {
       thirdPartySections.push({
         legend: `${MODULE_ID}.Settings.ThirdParty.CPR.Legend`,
-        keys: ['enableCPRGenericActions', 'enableCPRActionsAutoPopulate', 'blockCPRActionsOnHotbar'],
+        keys: ['enableCPRGenericActions', 'enableCPRActionsAutoPopulate', 'allowCPRActionsInAutoPopulate'],
         buttons: [
           {
             id: 'cprActionsSelect',
@@ -463,7 +477,7 @@ export function registerSettings() {
     if (hasMidiQoL) {
       thirdPartySections.push({
         legend: `${MODULE_ID}.Settings.ThirdParty.Midi.Legend`,
-        keys: ['addAdvBtnsMidiQoL']
+        keys: ['addAdvBtnsMidiQoL', 'syncBonusReactionFilters']
       });
     }
 
